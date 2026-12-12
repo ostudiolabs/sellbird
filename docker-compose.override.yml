@@ -1,0 +1,35 @@
+# Windows PC only: Docker Desktop host networking doesn't reach the host here. Don't copy to a server.
+services:
+  sellbird:
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:5555:5556"
+    volumes:
+      - type: bind
+        source: F:/GitHub/sellbird-home/.claude
+        target: /home/sellbird/.claude
+
+  # The dashboard only listens on loopback, so relay the published port to it.
+  forward:
+    image: sellbird-sellbird
+    network_mode: "service:sellbird"
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import asyncio
+        async def pipe(reader, writer):
+            try:
+                while data := await reader.read(65536):
+                    writer.write(data)
+                    await writer.drain()
+            finally:
+                writer.close()
+        async def handle(reader, writer):
+            upstream_reader, upstream_writer = await asyncio.open_connection("127.0.0.1", 5555)
+            await asyncio.gather(pipe(reader, upstream_writer), pipe(upstream_reader, writer), return_exceptions=True)
+        async def main():
+            async with await asyncio.start_server(handle, "0.0.0.0", 5556) as server:
+                await server.serve_forever()
+        asyncio.run(main())
+    restart: unless-stopped
+    depends_on: [sellbird]
